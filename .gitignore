@@ -3,4 +3,9 @@ node_modules/
 auth_info_baileys/
 state.db
 state.json
+ui-prefs.json
+WhatsAppEmailBot.exe
+*.pdb
 *.log
+desktop-app/bin/
+desktop-app/obj/

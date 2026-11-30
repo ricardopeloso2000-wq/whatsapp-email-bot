@@ -1,6 +1,11 @@
 // ============================================================
-//  whatsapp.js  —  Baileys WhatsApp client (singleton)
+//  whatsapp.js  —  Baileys WhatsApp client (singleton + events)
 // ============================================================
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
 import {
   makeWASocket,
   useMultiFileAuthState,
@@ -11,24 +16,107 @@ import {
 import qrcode from 'qrcode-terminal';
 import pino from 'pino';
 
+const require = createRequire(import.meta.url);
+const QRCode = require('qrcode-terminal/vendor/QRCode/index.js');
+const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js');
+
+const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const AUTH_DIR = path.join(PROJECT_ROOT, 'auth_info_baileys');
+
 // Suppress Baileys' internal verbose logging (keep our own logs clean)
 const logger = pino({ level: 'silent' });
 
+export const whatsappEvents = new EventEmitter();
+
 let sock = null;
 let isReady = false;
+let currentState = 'stopped';
+let connectedJid = '';
+let reconnectTimer = null;
+let pendingResolve = null;
+let isStopping = false;
+let consoleLogging = true;
 const jidCache = new Map();
+
+function emitLog(level, message) {
+  whatsappEvents.emit('log', { level, message });
+}
+
+function emitStatus() {
+  whatsappEvents.emit('status', getWhatsAppStatus());
+}
+
+/**
+ * Generates a binary QR matrix (array of '0'/'1' strings per row) for GUI rendering.
+ */
+export function generateQrMatrix(text) {
+  const qr = new QRCode(-1, QRErrorCorrectLevel.L);
+  qr.addData(text);
+  qr.make();
+  return qr.modules.map(row => row.map(cell => (cell ? '1' : '0')).join(''));
+}
+
+/**
+ * Returns whether a saved WhatsApp multi-file auth session exists.
+ */
+export function hasSavedWhatsAppSession() {
+  return fs.existsSync(path.join(AUTH_DIR, 'creds.json'));
+}
+
+/**
+ * Returns current WhatsApp connection state snapshot.
+ */
+export function getWhatsAppStatus() {
+  return {
+    state: currentState,
+    accountJid: connectedJid,
+    isReady,
+    hasSavedSession: hasSavedWhatsAppSession(),
+  };
+}
+
+/**
+ * Clears cached phone/group JID resolutions.
+ */
+export function clearJidCache() {
+  jidCache.clear();
+}
 
 /**
  * Initialises the Baileys socket, handles reconnection, and resolves once connected.
  */
-export async function connectWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys');
+export async function connectWhatsApp(options = {}) {
+  const { exitOnLogout = true, printQrInConsole = true } = options;
+  consoleLogging = printQrInConsole;
+
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  isStopping = false;
+  currentState = 'connecting';
+  emitStatus();
+
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const { version } = await fetchLatestBaileysVersion();
 
   return new Promise((resolve) => {
     let resolved = false;
+    pendingResolve = (val) => {
+      if (!resolved) {
+        resolved = true;
+        pendingResolve = null;
+        resolve(val);
+      }
+    };
 
     const startSocket = () => {
+      if (isStopping) {
+        pendingResolve?.(null);
+        return;
+      }
+
       isReady = false;
       sock = makeWASocket({
         version,
@@ -41,39 +129,129 @@ export async function connectWhatsApp() {
       sock.ev.on('creds.update', saveCreds);
 
       sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+        if (isStopping) return;
+
         if (qr) {
-          console.log('\n📱  Scan this QR code with WhatsApp on your phone:\n');
-          qrcode.generate(qr, { small: true });
-          console.log('\n(Go to WhatsApp → Linked Devices → Link a Device)\n');
+          currentState = 'qr';
+          const matrix = generateQrMatrix(qr);
+          whatsappEvents.emit('qr', { qr, matrix });
+          emitStatus();
+
+          if (printQrInConsole) {
+            console.log('\n📱  Scan this QR code with WhatsApp on your phone:\n');
+            qrcode.generate(qr, { small: true });
+            console.log('\n(Go to WhatsApp → Linked Devices → Link a Device)\n');
+          }
         }
 
         if (connection === 'close') {
           isReady = false;
+          if (isStopping) return;
+
           const statusCode = lastDisconnect?.error?.output?.statusCode;
-          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-          console.log(`⚠️  Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
-          if (shouldReconnect) {
-            setTimeout(startSocket, 5000);  // Retry after 5 s
-          } else {
-            console.error('❌  Logged out from WhatsApp. Delete auth_info_baileys/ and restart.');
-            process.exit(1);
+
+          if (statusCode === DisconnectReason.connectionReplaced) {
+            currentState = 'stopped';
+            const msg = 'WhatsApp connection was replaced by another running instance. Stop any other bot window first.';
+            if (printQrInConsole) console.error(`❌  ${msg}`);
+            emitLog('error', msg);
+            emitStatus();
+            pendingResolve?.(null);
+            return;
           }
+
+          if (statusCode === DisconnectReason.loggedOut) {
+            currentState = 'logged_out';
+            const msg = 'Logged out from WhatsApp. Unlink/reset WhatsApp session and scan a new QR code.';
+            if (printQrInConsole) console.error(`❌  ${msg}`);
+            emitLog('error', msg);
+            emitStatus();
+            if (exitOnLogout) {
+              process.exit(1);
+            } else {
+              pendingResolve?.(null);
+            }
+            return;
+          }
+
+          currentState = 'reconnecting';
+          const msg = `Connection closed (${statusCode ?? 'unknown'}). Reconnecting in 5s...`;
+          if (printQrInConsole) console.log(`⚠️  ${msg}`);
+          emitLog('warn', msg);
+          emitStatus();
+          reconnectTimer = setTimeout(startSocket, 5000);
         }
 
         if (connection === 'open') {
           isReady = true;
-          const myJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : 'unknown';
-          console.log(`✅  WhatsApp connected! (Account: ${myJid})\n`);
-          if (!resolved) {
-            resolved = true;
-            resolve(sock);
-          }
+          connectedJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : 'unknown';
+          currentState = 'open';
+          const msg = `WhatsApp connected! (Account: ${connectedJid})`;
+          if (printQrInConsole) console.log(`✅  ${msg}\n`);
+          emitLog('info', msg);
+          emitStatus();
+          pendingResolve?.(sock);
         }
       });
     };
 
     startSocket();
   });
+}
+
+/**
+ * Cleanly disconnects the active WhatsApp socket without wiping saved auth creds.
+ */
+export async function disconnectWhatsApp() {
+  isStopping = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  isReady = false;
+  currentState = 'stopped';
+  connectedJid = '';
+  jidCache.clear();
+
+  const oldSock = sock;
+  sock = null;
+  if (oldSock) {
+    try {
+      oldSock.ev?.removeAllListeners();
+      oldSock.end(undefined);
+    } catch {
+      // Ignore socket teardown errors
+    }
+  }
+
+  pendingResolve?.(null);
+  emitStatus();
+}
+
+/**
+ * Disconnects and deletes saved WhatsApp session files so user can link another device.
+ */
+export async function resetWhatsAppSession() {
+  await disconnectWhatsApp();
+  fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  emitStatus();
+}
+
+/**
+ * Lists all participating WhatsApp groups for the connected account.
+ */
+export async function listWhatsAppGroups() {
+  if (!sock || !isReady) {
+    throw new Error('WhatsApp must be connected before loading groups.');
+  }
+  const groups = await sock.groupFetchAllParticipating();
+  return Object.values(groups)
+    .map(g => ({
+      id: g.id,
+      subject: g.subject || '(Unnamed Group)',
+      size: g.participants?.length || 0,
+    }))
+    .sort((a, b) => a.subject.localeCompare(b.subject));
 }
 
 /**
@@ -137,5 +315,7 @@ export async function sendMessage(toNumber, text, groupName = '') {
     : await resolveNumberJid(toNumber);
 
   await sock.sendMessage(jid, { text });
-  console.log(`   📤  Sent to ${groupName ? `group "${groupName}" (${jid})` : jid}`);
+  const msg = `Sent to ${groupName ? `group "${groupName}" (${jid})` : jid}`;
+  if (consoleLogging) console.log(`   📤  ${msg}`);
+  emitLog('info', msg);
 }

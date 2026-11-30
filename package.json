@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "gui": "WhatsAppEmailBot.exe",
+    "build:icon": "node scripts/generate-icon.js",
+    "build:exe": "node scripts/generate-icon.js && dotnet publish desktop-app/WhatsAppEmailBot.csproj -c Release -o ."
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.5",

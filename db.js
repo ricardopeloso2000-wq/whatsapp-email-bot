@@ -2,8 +2,11 @@
 //  db.js  —  Lightweight JSON state store (tracks last-seen UIDs)
 // ============================================================
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const STATE_FILE = 'state.json';
+const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const STATE_FILE = path.join(PROJECT_ROOT, 'state.json');
 
 function readState() {
   try {
@@ -29,4 +32,9 @@ export function setLastUid(email, uid) {
   const state = readState();
   state[email] = uid;
   writeState(state);
+}
+
+/** Clears all tracked UIDs so unread emails can be re-evaluated. */
+export function resetAllUids() {
+  writeState({});
 }

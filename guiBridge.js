@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import util from 'node:util';
 import { PROJECT_ROOT, loadConfig, saveConfig } from './configStore.js';
 import { fetchNewEmails } from './emailReader.js';
+import { evaluateEmail } from './emailFilter.js';
 import { setLastUid, resetAllUids } from './db.js';
 import {
   whatsappEvents,
@@ -39,10 +40,13 @@ let botRunning = false;
 let isPolling = false;
 let pollTimer = null;
 let totalForwarded = 0;
+let totalFiltered = 0;
 let lastCheckTime = null;
+let nextCheckAt = null;
 
 function buildStatusPayload() {
   const wa = getWhatsAppStatus();
+  const cfg = loadConfig();
   return {
     botRunning,
     waState: wa.state,
@@ -50,7 +54,10 @@ function buildStatusPayload() {
     isPolling,
     hasSavedSession: wa.hasSavedSession,
     totalForwarded,
+    totalFiltered,
     lastCheckTime,
+    nextCheckAt: pollTimer ? nextCheckAt : null,
+    pollIntervalMs: cfg.pollIntervalMs,
   };
 }
 
@@ -59,11 +66,14 @@ function clearPollTimer() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  nextCheckAt = null;
 }
 
 function schedulePollTimer(intervalMs) {
   clearPollTimer();
+  nextCheckAt = Date.now() + intervalMs;
   pollTimer = setInterval(() => {
+    nextCheckAt = Date.now() + intervalMs;
     runPollCycle().catch(err => sendLog('error', `Poll error: ${err.message}`));
   }, intervalMs);
 }
@@ -99,17 +109,44 @@ async function runPollCycle() {
 
       try {
         sendLog('info', `Checking ${account.label}...`);
-        const emails = await fetchNewEmails(account, cfg.maxEmailsPerPoll);
+        const { forwarded, filtered } = await fetchNewEmails(
+          account,
+          cfg.maxEmailsPerPoll,
+          cfg.filters
+        );
 
-        if (emails.length === 0) {
+        if (forwarded.length === 0 && filtered.length === 0) {
           sendLog('info', `${account.label}: No new emails.`);
           continue;
         }
 
-        sendLog('info', `${account.label}: ${emails.length} new email(s) found.`);
+        sendLog(
+          'info',
+          `${account.label}: ${forwarded.length} email(s) to forward, ${filtered.length} filtered.`
+        );
 
-        for (const email of emails) {
+        const ordered = [
+          ...forwarded.map(email => ({ ...email, _filtered: false })),
+          ...filtered.map(email => ({ ...email, _filtered: true })),
+        ].sort((a, b) => a.uid - b.uid);
+
+        for (const email of ordered) {
           if (!botRunning || !getWhatsAppStatus().isReady) break;
+
+          if (email._filtered) {
+            setLastUid(account.email, email.uid);
+            totalFiltered += 1;
+            sendEvent('email_filtered', {
+              time: new Date().toLocaleTimeString('pt-BR'),
+              accountLabel: account.label,
+              from: email.from,
+              senderEmail: email.senderEmail,
+              subject: email.subject,
+              reason: email.reason,
+            });
+            sendLog('info', `${account.label}: Filtered "${email.subject}" (${email.reason})`);
+            continue;
+          }
 
           const text = formatEmail(account, email);
           await sendMessage(cfg.myNumber, text, cfg.groupName);
@@ -247,6 +284,32 @@ async function handleCommand(msg) {
       if (botRunning && getWhatsAppStatus().isReady) {
         schedulePollTimer(updated.pollIntervalMs);
       }
+      sendEvent('status', buildStatusPayload());
+      break;
+    }
+
+    case 'test_filter': {
+      const cfg = loadConfig();
+      const filterConfig = payload?.filters
+        ? { ...cfg.filters, ...payload.filters }
+        : cfg.filters;
+      const sampleEmail = {
+        from: payload?.from || '',
+        subject: payload?.subject || '',
+        text: payload?.snippet || '',
+        snippet: payload?.snippet || '',
+      };
+      const result = evaluateEmail(sampleEmail, filterConfig);
+      sendEvent('filter_test_result', result);
+      break;
+    }
+
+    case 'reset_stats': {
+      totalForwarded = 0;
+      totalFiltered = 0;
+      sendEvent('stats_reset', { totalForwarded, totalFiltered });
+      sendEvent('status', buildStatusPayload());
+      sendLog('info', 'Session statistics counters reset.');
       break;
     }
 

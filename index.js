@@ -30,16 +30,33 @@ async function pollAllAccounts() {
   for (const account of config.accounts) {
     try {
       console.log(`   🔎  Checking ${account.label}...`);
-      const emails = await fetchNewEmails(account, config.maxEmailsPerPoll);
+      const { forwarded, filtered } = await fetchNewEmails(
+        account,
+        config.maxEmailsPerPoll,
+        config.filters
+      );
 
-      if (emails.length === 0) {
+      if (forwarded.length === 0 && filtered.length === 0) {
         console.log(`   ✉️  ${account.label}: No new emails.`);
         continue;
       }
 
-      console.log(`   ✉️  ${account.label}: ${emails.length} new email(s) found.`);
+      console.log(
+        `   ✉️  ${account.label}: ${forwarded.length} email(s) to forward, ${filtered.length} filtered.`
+      );
 
-      for (const email of emails) {
+      const ordered = [
+        ...forwarded.map(email => ({ ...email, _filtered: false })),
+        ...filtered.map(email => ({ ...email, _filtered: true })),
+      ].sort((a, b) => a.uid - b.uid);
+
+      for (const email of ordered) {
+        if (email._filtered) {
+          console.log(`   🚫  ${account.label}: Filtered "${email.subject}" (${email.reason})`);
+          setLastUid(account.email, email.uid);
+          continue;
+        }
+
         const text = formatEmail(account, email);
         await sendMessage(config.myNumber, text, config.groupName);
         setLastUid(account.email, email.uid);

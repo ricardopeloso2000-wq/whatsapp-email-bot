@@ -4,6 +4,7 @@
 import imaps from 'imap-simple';
 import { simpleParser } from 'mailparser';
 import { getLastUid } from './db.js';
+import { evaluateEmail, extractEmailAddress } from './emailFilter.js';
 
 /**
  * Strips HTML tags and collapses whitespace to get a plain-text snippet.
@@ -31,10 +32,11 @@ function searchUids(connection, criteria) {
 /**
  * Fetches new unseen emails from a single account since last run.
  * @param {object} account - { label, email, password, host, port, tls }
- * @param {number} maxEmails - Maximum messages to return
- * @returns {Promise<Array>} Array of { from, subject, snippet, date, uid }
+ * @param {number} maxEmails - Maximum messages to evaluate
+ * @param {object} [filterConfig] - Optional filter configuration
+ * @returns {Promise<{ forwarded: Array, filtered: Array }>}
  */
-export async function fetchNewEmails(account, maxEmails) {
+export async function fetchNewEmails(account, maxEmails, filterConfig) {
   const imapConfig = {
     imap: {
       user: account.email,
@@ -73,7 +75,7 @@ export async function fetchNewEmails(account, maxEmails) {
       .slice(-maxEmails);
 
     if (targetUids.length === 0) {
-      return [];
+      return { forwarded: [], filtered: [] };
     }
 
     // Step 2: Download full bodies only for the selected UIDs (at most maxEmails)
@@ -86,7 +88,8 @@ export async function fetchNewEmails(account, maxEmails) {
     const messages = await connection.search([['UID', targetUids.join(',')]], fetchOptions);
     messages.sort((a, b) => a.attributes.uid - b.attributes.uid);
 
-    const results = [];
+    const forwarded = [];
+    const filtered = [];
 
     for (const msg of messages) {
       const rawPart = msg.parts.find(p => p.which === '');
@@ -95,6 +98,7 @@ export async function fetchNewEmails(account, maxEmails) {
       const parsed = await simpleParser(rawPart.body);
 
       const fromName = parsed.from?.text || 'Unknown sender';
+      const senderEmail = extractEmailAddress(parsed.from) || extractEmailAddress(fromName);
       const subject = parsed.subject || '(no subject)';
       let snippet = '';
 
@@ -104,16 +108,35 @@ export async function fetchNewEmails(account, maxEmails) {
         snippet = htmlToText(parsed.html).slice(0, 300);
       }
 
-      results.push({
+      const emailData = {
         from: fromName,
+        senderEmail,
         subject,
         snippet,
         date: parsed.date ? parsed.date.toLocaleString('pt-BR') : '',
         uid: msg.attributes.uid,
-      });
+      };
+
+      const verdict = evaluateEmail(
+        {
+          from: parsed.from || fromName,
+          senderEmail,
+          subject: parsed.subject ?? subject,
+          text: parsed.text || snippet,
+          html: parsed.html,
+          headers: parsed.headers,
+        },
+        filterConfig
+      );
+
+      if (verdict.pass) {
+        forwarded.push(emailData);
+      } else {
+        filtered.push({ ...emailData, reason: verdict.reason });
+      }
     }
 
-    return results;
+    return { forwarded, filtered };
   } finally {
     try {
       connection?.end();

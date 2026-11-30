@@ -1,9 +1,10 @@
 // ============================================================
 //  guiBridge.js  —  JSON-lines stdin/stdout IPC controller
 // ============================================================
+import fs from 'node:fs';
 import readline from 'node:readline';
 import util from 'node:util';
-import { PROJECT_ROOT, loadConfig, saveConfig } from './configStore.js';
+import { DATA_DIR, loadConfig, saveConfig } from './configStore.js';
 import { fetchNewEmails } from './emailReader.js';
 import { evaluateEmail } from './emailFilter.js';
 import { setLastUid, resetAllUids } from './db.js';
@@ -19,7 +20,8 @@ import {
   sendMessage,
 } from './whatsapp.js';
 
-process.chdir(PROJECT_ROOT);
+fs.mkdirSync(DATA_DIR, { recursive: true });
+process.chdir(DATA_DIR);
 
 const IPC_PREFIX = '@@IPC@@';
 

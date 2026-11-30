@@ -5,6 +5,9 @@ state.db
 state.json
 ui-prefs.json
 WhatsAppEmailBot.exe
+release/
+desktop-app/payload.zip
+desktop-app/payload.version
 *.pdb
 *.log
 desktop-app/bin/

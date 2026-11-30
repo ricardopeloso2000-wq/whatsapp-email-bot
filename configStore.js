@@ -8,7 +8,8 @@ import dotenv from 'dotenv';
 import { DEFAULT_FILTERS } from './emailFilter.js';
 
 export const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_ENV_PATH = path.join(PROJECT_ROOT, '.env');
+export const DATA_DIR = process.env.APP_DATA_DIR ? path.resolve(process.env.APP_DATA_DIR) : PROJECT_ROOT;
+export const DEFAULT_ENV_PATH = path.join(DATA_DIR, '.env');
 
 function parseBoolEnv(rawVal, defaultVal) {
   if (rawVal === undefined || rawVal === '') return defaultVal;

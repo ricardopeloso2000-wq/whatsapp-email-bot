@@ -21,7 +21,8 @@ const QRCode = require('qrcode-terminal/vendor/QRCode/index.js');
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js');
 
 const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
-const AUTH_DIR = path.join(PROJECT_ROOT, 'auth_info_baileys');
+const DATA_DIR = process.env.APP_DATA_DIR ? path.resolve(process.env.APP_DATA_DIR) : PROJECT_ROOT;
+const AUTH_DIR = path.join(DATA_DIR, 'auth_info_baileys');
 
 // Suppress Baileys' internal verbose logging (keep our own logs clean)
 const logger = pino({ level: 'silent' });

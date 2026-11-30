@@ -25,6 +25,7 @@ A Windows desktop app and Node.js bot that polls multiple email accounts via IMA
 | `whatsapp.js` | Manages the Baileys WhatsApp session, QR code generation, groups, and message sending |
 | `db.js` | Local JSON store (`state.json`) tracking the last-seen `UID` per account |
 | `scripts/generate-icon.js` | Generates `desktop-app/app.ico` |
+| `scripts/pack-standalone.js` | Packs `node.exe` + backend + `node_modules` for the standalone `.exe` release |
 | `.env.example` | Environment variable template |
 
 ---
@@ -38,16 +39,27 @@ A Windows desktop app and Node.js bot that polls multiple email accounts via IMA
 
 ---
 
-## Option A: Desktop App (`WhatsAppEmailBot.exe`) — Recommended
+## Option A: Standalone Desktop App (`WhatsAppEmailBot.exe`) — Recommended
 
+### Using a GitHub Release (No Prerequisites)
+1. Download `WhatsAppEmailBot.exe` from the [Releases](https://github.com/ricardopeloso2000-wq/whatsapp-email-bot/releases) page.
+2. Double-click `WhatsAppEmailBot.exe` from anywhere (no Node.js or .NET installation required).
+   - On first launch, it extracts its embedded runtime to `%LOCALAPPDATA%\WhatsAppEmailBot\runtime` and stores your `.env`, `state.json`, and WhatsApp session in `%LOCALAPPDATA%\WhatsAppEmailBot`.
+
+### Building From Source
 1. **Install Node dependencies** (one time):
    ```powershell
    npm install
    ```
-2. **Build the executable** (if `WhatsAppEmailBot.exe` is not already in the folder):
-   ```powershell
-   npm run build:exe
-   ```
+2. **Build the executable**:
+   - **Standalone single `.exe`** (bundles Node.js + .NET 9 runtime into `release/WhatsAppEmailBot.exe`, ready to upload to GitHub Releases):
+     ```powershell
+     npm run build:release
+     ```
+   - **Lightweight local `.exe`** (uses your installed Node.js + .NET 9 in the repo folder):
+     ```powershell
+     npm run build:exe
+     ```
 3. **Double-click `WhatsAppEmailBot.exe`** (or run `npm run gui`).
 4. **Configure inside the UI**:
    - **Email Accounts:** Click **Add Account** and enter your email and 16-character App Password (presets for Gmail, Outlook, Yahoo, iCloud, or custom IMAP).

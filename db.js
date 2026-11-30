@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PROJECT_ROOT = path.dirname(fileURLToPath(import.meta.url));
-const STATE_FILE = path.join(PROJECT_ROOT, 'state.json');
+const DATA_DIR = process.env.APP_DATA_DIR ? path.resolve(process.env.APP_DATA_DIR) : PROJECT_ROOT;
+const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 function readState() {
   try {

@@ -13,4 +13,9 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(StandaloneBundle)' == 'true'">
+    <EmbeddedResource Include="payload.zip" LogicalName="WhatsAppEmailBot.payload.zip" />
+    <EmbeddedResource Include="payload.version" LogicalName="WhatsAppEmailBot.payload.version" />
+  </ItemGroup>
 </Project>

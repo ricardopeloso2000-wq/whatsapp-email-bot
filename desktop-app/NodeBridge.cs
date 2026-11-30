@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 
@@ -7,12 +9,16 @@ namespace WhatsAppEmailBot;
 public sealed class NodeBridge : IDisposable
 {
     private const string IpcPrefix = "@@IPC@@";
+    private const string PayloadZipResource = "WhatsAppEmailBot.payload.zip";
+    private const string PayloadVersionResource = "WhatsAppEmailBot.payload.version";
+
     private readonly Process _process;
     private readonly StreamWriter _stdin;
     private readonly object _writeLock = new();
     private bool _disposed;
 
     public string ProjectRoot { get; }
+    public bool IsStandaloneMode { get; }
 
     public event Action<BotConfig>? OnConfigReceived;
     public event Action<BotStatus>? OnStatusChanged;
@@ -27,13 +33,33 @@ public sealed class NodeBridge : IDisposable
 
     public NodeBridge()
     {
-        ProjectRoot = ResolveProjectRoot();
-        var nodeExe = ResolveNodeExecutable();
-        var bridgeScript = Path.Combine(ProjectRoot, "guiBridge.js");
+        string nodeExe;
+        string bridgeScript;
+
+        var localRepo = TryResolveLocalRepoRoot();
+        if (localRepo != null)
+        {
+            IsStandaloneMode = false;
+            ProjectRoot = localRepo;
+            nodeExe = ResolveNodeExecutable();
+            bridgeScript = Path.Combine(ProjectRoot, "guiBridge.js");
+        }
+        else if (HasEmbeddedPayload())
+        {
+            IsStandaloneMode = true;
+            var (dataDir, runtimeDir) = EnsureStandaloneRuntime();
+            ProjectRoot = dataDir;
+            nodeExe = Path.Combine(runtimeDir, "node.exe");
+            bridgeScript = Path.Combine(runtimeDir, "guiBridge.js");
+        }
+        else
+        {
+            throw new DirectoryNotFoundException("Could not locate project folder containing guiBridge.js.");
+        }
 
         if (!File.Exists(bridgeScript))
         {
-            throw new FileNotFoundException($"Could not find guiBridge.js in {ProjectRoot}", bridgeScript);
+            throw new FileNotFoundException($"Could not find guiBridge.js at {bridgeScript}", bridgeScript);
         }
 
         var psi = new ProcessStartInfo
@@ -51,6 +77,11 @@ public sealed class NodeBridge : IDisposable
             StandardErrorEncoding = Encoding.UTF8
         };
 
+        if (IsStandaloneMode)
+        {
+            psi.Environment["APP_DATA_DIR"] = ProjectRoot;
+        }
+
         _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _process.Exited += (_, _) => OnProcessExited?.Invoke(_process.ExitCode);
         _process.Start();
@@ -61,30 +92,104 @@ public sealed class NodeBridge : IDisposable
         Task.Run(ReadStderrLoop);
     }
 
-    public static string ResolveProjectRoot()
+    private static bool HasEmbeddedPayload()
     {
-        var candidates = new[]
-        {
-            Path.GetDirectoryName(Environment.ProcessPath),
-            AppContext.BaseDirectory,
-            Directory.GetCurrentDirectory()
-        };
+        var asm = Assembly.GetExecutingAssembly();
+        return asm.GetManifestResourceInfo(PayloadZipResource) != null;
+    }
 
-        foreach (var start in candidates)
+    private static (string DataDir, string RuntimeDir) EnsureStandaloneRuntime()
+    {
+        var customDataDir = Environment.GetEnvironmentVariable("WHATSAPP_BOT_DATA_DIR");
+        var dataDir = !string.IsNullOrWhiteSpace(customDataDir)
+            ? Path.GetFullPath(customDataDir)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhatsAppEmailBot");
+
+        Directory.CreateDirectory(dataDir);
+        var runtimeDir = Path.Combine(dataDir, "runtime");
+
+        var asm = Assembly.GetExecutingAssembly();
+        var embeddedVersion = ReadEmbeddedText(asm, PayloadVersionResource)?.Trim() ?? "1";
+        var versionFile = Path.Combine(runtimeDir, "payload.version");
+        var installedVersion = File.Exists(versionFile) ? File.ReadAllText(versionFile).Trim() : "";
+
+        bool needsExtract =
+            installedVersion != embeddedVersion ||
+            !File.Exists(Path.Combine(runtimeDir, "node.exe")) ||
+            !File.Exists(Path.Combine(runtimeDir, "guiBridge.js"));
+
+        if (needsExtract)
         {
-            if (string.IsNullOrWhiteSpace(start)) continue;
-            var dir = new DirectoryInfo(start);
-            while (dir != null)
+            var tempDir = Path.Combine(dataDir, $"runtime.extract.{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+
+            try
             {
-                if (File.Exists(Path.Combine(dir.FullName, "guiBridge.js")))
+                using var zipStream = asm.GetManifestResourceStream(PayloadZipResource)
+                    ?? throw new InvalidOperationException("Embedded payload.zip resource could not be opened.");
+                using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read);
+                archive.ExtractToDirectory(tempDir, overwriteFiles: true);
+                File.WriteAllText(Path.Combine(tempDir, "payload.version"), embeddedVersion);
+
+                if (Directory.Exists(runtimeDir))
                 {
-                    return dir.FullName;
+                    Directory.Delete(runtimeDir, recursive: true);
                 }
-                dir = dir.Parent;
+                Directory.Move(tempDir, runtimeDir);
+            }
+            catch
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+                throw;
             }
         }
 
-        throw new DirectoryNotFoundException("Could not locate project folder containing guiBridge.js.");
+        return (dataDir, runtimeDir);
+    }
+
+    private static string? ReadEmbeddedText(Assembly asm, string resourceName)
+    {
+        using var stream = asm.GetManifestResourceStream(resourceName);
+        if (stream == null) return null;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private static string? TryResolveLocalRepoRoot()
+    {
+        var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+        if (!string.IsNullOrWhiteSpace(exeDir))
+        {
+            if (File.Exists(Path.Combine(exeDir, "guiBridge.js")))
+            {
+                return exeDir;
+            }
+
+            // During development (running from desktop-app\bin\...), walk up to locate repo root
+            if (exeDir.Contains($"{Path.DirectorySeparatorChar}desktop-app{Path.DirectorySeparatorChar}bin", StringComparison.OrdinalIgnoreCase))
+            {
+                var dir = new DirectoryInfo(exeDir);
+                while (dir != null)
+                {
+                    if (File.Exists(Path.Combine(dir.FullName, "guiBridge.js")))
+                    {
+                        return dir.FullName;
+                    }
+                    dir = dir.Parent;
+                }
+            }
+        }
+
+        if (!HasEmbeddedPayload())
+        {
+            var cwd = Directory.GetCurrentDirectory();
+            if (File.Exists(Path.Combine(cwd, "guiBridge.js")))
+            {
+                return cwd;
+            }
+        }
+
+        return null;
     }
 
     private static string ResolveNodeExecutable()

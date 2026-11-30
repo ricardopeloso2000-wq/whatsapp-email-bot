@@ -9,7 +9,8 @@
     "dev": "node --watch index.js",
     "gui": "WhatsAppEmailBot.exe",
     "build:icon": "node scripts/generate-icon.js",
-    "build:exe": "node scripts/generate-icon.js && dotnet publish desktop-app/WhatsAppEmailBot.csproj -c Release -o ."
+    "build:exe": "node scripts/generate-icon.js && dotnet publish desktop-app/WhatsAppEmailBot.csproj -c Release -o .",
+    "build:release": "node scripts/generate-icon.js && node scripts/pack-standalone.js && dotnet publish desktop-app/WhatsAppEmailBot.csproj -c Release -r win-x64 --self-contained true -p:StandaloneBundle=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o release"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.5",

@@ -1,3 +1,6 @@
+using System.Drawing.Imaging;
+using System.Text.Json;
+
 namespace WhatsAppEmailBot;
 
 internal static class Program
@@ -12,6 +15,13 @@ internal static class Program
         {
             var outputFile = args.Length > 1 ? args[1] : null;
             return RunSelfTest(outputFile);
+        }
+
+        if (args.Length > 1 && string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase))
+        {
+            var outputPngPath = args[1];
+            int tabIndex = args.Length > 2 && int.TryParse(args[2], out var parsedTab) ? parsedTab : 0;
+            return RunScreenshot(outputPngPath, tabIndex);
         }
 
         bool startMinimized = args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
@@ -70,6 +80,72 @@ internal static class Program
         }
     }
 
+    private static int RunScreenshot(string outputPngPath, int tabIndex)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(outputPngPath);
+            var dir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            ApplicationConfiguration.Initialize();
+
+            using var bridge = new NodeBridge();
+            using var form = new MainForm(bridge, startMinimized: false);
+            form.WindowState = FormWindowState.Normal;
+            form.Size = new Size(1080, 740);
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.SelectTab(tabIndex);
+
+            using var timer = new System.Windows.Forms.Timer { Interval = 700 };
+            Exception? captureError = null;
+
+            form.Shown += (_, _) => timer.Start();
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                try
+                {
+                    form.SelectTab(tabIndex);
+                    form.PerformLayout();
+                    form.Update();
+                    Application.DoEvents();
+
+                    using var bmp = new Bitmap(form.Width, form.Height);
+                    form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+                    bmp.Save(fullPath, ImageFormat.Png);
+                }
+                catch (Exception ex)
+                {
+                    captureError = ex;
+                }
+                finally
+                {
+                    form.ForceExitForTest();
+                }
+            };
+
+            Application.Run(form);
+
+            if (captureError != null)
+            {
+                Console.Error.WriteLine($"SCREENSHOT_FAIL {captureError.GetType().Name}: {captureError.Message}");
+                return 1;
+            }
+
+            Console.WriteLine($"SCREENSHOT_OK {fullPath} tab={tabIndex}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"SCREENSHOT_FAIL {ex.GetType().Name}: {ex.Message}");
+            return 1;
+        }
+    }
+
     private static int RunSelfTest(string? outputFile)
     {
         try
@@ -101,6 +177,24 @@ internal static class Program
                 return 1;
             }
 
+            // Verify FilterConfig defaults, serialization, and local evaluation
+            var filterCfg = new FilterConfig();
+            var roundTripped = JsonSerializer.Deserialize<FilterConfig>(
+                JsonSerializer.Serialize(filterCfg, JsonDefaults.Compact),
+                JsonDefaults.Options);
+            if (roundTripped == null || !roundTripped.Enabled || !roundTripped.FilterPromotions)
+            {
+                WriteSelfTestResult(outputFile, "SELF_TEST_FAIL FilterConfig serialization/defaults check failed");
+                return 1;
+            }
+
+            var promoEval = MainForm.EvaluateFilterLocally(roundTripped, "deals@store.com", "50% OFF Sale!", "");
+            if (promoEval.Pass)
+            {
+                WriteSelfTestResult(outputFile, "SELF_TEST_FAIL expected promo test email to be blocked");
+                return 1;
+            }
+
             // Verify icon extraction and QR bitmap rendering
             using var icon = !string.IsNullOrEmpty(Environment.ProcessPath)
                 ? Icon.ExtractAssociatedIcon(Environment.ProcessPath)
@@ -113,7 +207,7 @@ internal static class Program
                 return 1;
             }
 
-            var line = $"SELF_TEST_OK accounts={gotConfig.Accounts.Count} hasSession={gotStatus.HasSavedSession} iconLoaded={icon != null} qrSize={qrBmp.Width}x{qrBmp.Height}";
+            var line = $"SELF_TEST_OK accounts={gotConfig.Accounts.Count} hasSession={gotStatus.HasSavedSession} filtersEnabled={gotConfig.Filters.Enabled} iconLoaded={icon != null} qrSize={qrBmp.Width}x{qrBmp.Height}";
             WriteSelfTestResult(outputFile, line);
             return 0;
         }

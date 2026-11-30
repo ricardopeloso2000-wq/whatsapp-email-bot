@@ -11,8 +11,8 @@ public sealed class AccountDialog : Form
     private readonly CheckBox _chkShowPassword = new();
     private readonly TextBox _txtHost = new();
     private readonly NumericUpDown _numPort = new();
-    private readonly Button _btnOk = new();
-    private readonly Button _btnCancel = new();
+    private readonly Button _btnOk;
+    private readonly Button _btnCancel;
 
     private static readonly (string Name, string Host, int Port)[] Presets =
     [
@@ -45,48 +45,76 @@ public sealed class AccountDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(460, 360);
+        ClientSize = new Size(490, 425);
         Font = new Font("Segoe UI", 9.5F);
         BackColor = Color.White;
+
+        _btnCancel = Theme.MakeButton("Cancel", Theme.SecondaryBtnBg, Theme.TextPrimary, 96, 34, Theme.SecondaryBtnBorder);
+        _btnOk = Theme.MakeButton("Save Account", Theme.EmeraldPrimary, Color.White, 132, 34, bold: true);
 
         BuildLayout(existing);
     }
 
     private void BuildLayout(EmailAccount? existing)
     {
+        var banner = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 60,
+            Padding = new Padding(18, 10, 18, 10)
+        };
+        banner.Paint += (_, e) => Theme.PaintTealBanner(e.Graphics, banner.ClientRectangle);
+
+        var lblHeader = new Label
+        {
+            Text = existing == null ? "Add Email Account" : "Edit Email Account",
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            ForeColor = Color.White,
+            BackColor = Color.Transparent,
+            AutoSize = true,
+            Location = new Point(18, 10)
+        };
+        var lblSub = new Label
+        {
+            Text = "Configure IMAP access (Gmail/iCloud require a 16-char App Password)",
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = Theme.HeaderSubtext,
+            BackColor = Color.Transparent,
+            AutoSize = true,
+            Location = new Point(18, 34)
+        };
+        banner.Controls.Add(lblHeader);
+        banner.Controls.Add(lblSub);
+
         var panel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(18),
+            Padding = new Padding(20, 14, 20, 16),
             ColumnCount = 2,
             RowCount = 8,
-            AutoSize = false
+            BackColor = Color.White
         };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 135));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        // Provider preset
         panel.Controls.Add(MakeLabel("Provider:"), 0, 0);
         _cmbProvider.DropDownStyle = ComboBoxStyle.DropDownList;
         _cmbProvider.Dock = DockStyle.Fill;
         foreach (var p in Presets) _cmbProvider.Items.Add(p.Name);
         panel.Controls.Add(_cmbProvider, 1, 0);
 
-        // Label
         panel.Controls.Add(MakeLabel("Account Label:"), 0, 1);
         _txtLabel.Dock = DockStyle.Fill;
         _txtLabel.PlaceholderText = "e.g. Personal Gmail";
         _txtLabel.Text = Account.Label;
         panel.Controls.Add(_txtLabel, 1, 1);
 
-        // Email
         panel.Controls.Add(MakeLabel("Email Address:"), 0, 2);
         _txtEmail.Dock = DockStyle.Fill;
         _txtEmail.PlaceholderText = "you@gmail.com";
         _txtEmail.Text = Account.Email;
         panel.Controls.Add(_txtEmail, 1, 2);
 
-        // Password
         panel.Controls.Add(MakeLabel("App Password:"), 0, 3);
         _txtPassword.Dock = DockStyle.Fill;
         _txtPassword.UseSystemPasswordChar = true;
@@ -94,9 +122,9 @@ public sealed class AccountDialog : Form
         _txtPassword.Text = Account.Password;
         panel.Controls.Add(_txtPassword, 1, 3);
 
-        // Show password toggle
         _chkShowPassword.Text = "Show password";
         _chkShowPassword.AutoSize = true;
+        _chkShowPassword.ForeColor = Theme.TextSecondary;
         _chkShowPassword.CheckedChanged += (_, _) =>
         {
             _txtPassword.UseSystemPasswordChar = !_chkShowPassword.Checked;
@@ -104,13 +132,11 @@ public sealed class AccountDialog : Form
         panel.Controls.Add(new Label(), 0, 4);
         panel.Controls.Add(_chkShowPassword, 1, 4);
 
-        // IMAP Host
         panel.Controls.Add(MakeLabel("IMAP Host:"), 0, 5);
         _txtHost.Dock = DockStyle.Fill;
         _txtHost.Text = Account.Host;
         panel.Controls.Add(_txtHost, 1, 5);
 
-        // IMAP Port
         panel.Controls.Add(MakeLabel("IMAP Port:"), 0, 6);
         _numPort.Minimum = 1;
         _numPort.Maximum = 65535;
@@ -118,7 +144,6 @@ public sealed class AccountDialog : Form
         _numPort.Width = 100;
         panel.Controls.Add(_numPort, 1, 6);
 
-        // Buttons row
         var btnFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -126,18 +151,9 @@ public sealed class AccountDialog : Form
             Padding = new Padding(0, 10, 0, 0)
         };
 
-        _btnCancel.Text = "Cancel";
-        _btnCancel.Width = 90;
-        _btnCancel.Height = 32;
         _btnCancel.DialogResult = DialogResult.Cancel;
-
-        _btnOk.Text = "Save Account";
-        _btnOk.Width = 120;
-        _btnOk.Height = 32;
-        _btnOk.BackColor = Color.FromArgb(18, 140, 126);
-        _btnOk.ForeColor = Color.White;
-        _btnOk.FlatStyle = FlatStyle.Flat;
-        _btnOk.FlatAppearance.BorderSize = 0;
+        _btnCancel.Margin = new Padding(0);
+        _btnOk.Margin = new Padding(0, 0, 8, 0);
         _btnOk.Click += OnSaveClick;
 
         btnFlow.Controls.Add(_btnCancel);
@@ -147,15 +163,15 @@ public sealed class AccountDialog : Form
 
         for (int i = 0; i < 7; i++)
         {
-            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 4 ? 30 : 38));
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 4 ? 30 : 40));
         }
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         Controls.Add(panel);
+        Controls.Add(banner);
         AcceptButton = _btnOk;
         CancelButton = _btnCancel;
 
-        // Match initial preset
         int presetIndex = Array.FindIndex(Presets, p =>
             string.Equals(p.Host, Account.Host, StringComparison.OrdinalIgnoreCase) && p.Port == Account.Port);
         _cmbProvider.SelectedIndex = presetIndex >= 0 ? presetIndex : Presets.Length - 1;
@@ -181,6 +197,8 @@ public sealed class AccountDialog : Form
         Text = text,
         AutoSize = true,
         Anchor = AnchorStyles.Left,
+        ForeColor = Theme.TextPrimary,
+        Font = new Font("Segoe UI", 9.25F, FontStyle.Bold),
         Padding = new Padding(0, 4, 0, 0)
     };
 

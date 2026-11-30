@@ -19,6 +19,8 @@ public sealed class NodeBridge : IDisposable
     public event Action<string[]>? OnQrReceived;
     public event Action<string, string>? OnLogReceived;
     public event Action<ForwardedEmailItem>? OnEmailForwarded;
+    public event Action<FilteredEmailItem>? OnEmailFiltered;
+    public event Action<FilterTestResult>? OnFilterTestResult;
     public event Action<List<WhatsAppGroupInfo>>? OnGroupsReceived;
     public event Action<string>? OnErrorNotice;
     public event Action<int>? OnProcessExited;
@@ -210,6 +212,16 @@ public sealed class NodeBridge : IDisposable
                 case "email_forwarded":
                     var email = JsonSerializer.Deserialize<ForwardedEmailItem>(data.GetRawText(), JsonDefaults.Options);
                     if (email != null) OnEmailForwarded?.Invoke(email);
+                    break;
+
+                case "email_filtered":
+                    var filtered = JsonSerializer.Deserialize<FilteredEmailItem>(data.GetRawText(), JsonDefaults.Options);
+                    if (filtered != null) OnEmailFiltered?.Invoke(filtered);
+                    break;
+
+                case "filter_test_result":
+                    var testResult = JsonSerializer.Deserialize<FilterTestResult>(data.GetRawText(), JsonDefaults.Options);
+                    if (testResult != null) OnFilterTestResult?.Invoke(testResult);
                     break;
 
                 case "groups":

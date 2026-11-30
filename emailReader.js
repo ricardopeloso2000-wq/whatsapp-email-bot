@@ -3,7 +3,7 @@
 // ============================================================
 import imaps from 'imap-simple';
 import { simpleParser } from 'mailparser';
-import { getLastUid, setLastUid } from './db.js';
+import { getLastUid } from './db.js';
 
 /**
  * Strips HTML tags and collapses whitespace to get a plain-text snippet.
@@ -86,12 +86,6 @@ export async function fetchNewEmails(account, maxEmails) {
         date: parsed.date ? parsed.date.toLocaleString('pt-BR') : '',
         uid: msg.attributes.uid,
       });
-    }
-
-    // Update the stored UID to the highest we've seen
-    if (toProcess.length > 0) {
-      const maxUid = Math.max(...toProcess.map(m => m.attributes.uid));
-      setLastUid(account.email, maxUid);
     }
 
     return results;

@@ -4,6 +4,7 @@
 import { config } from './config.js';
 import { connectWhatsApp, sendMessage } from './whatsapp.js';
 import { fetchNewEmails } from './emailReader.js';
+import { setLastUid } from './db.js';
 
 /**
  * Formats a single email into a WhatsApp message string.
@@ -40,6 +41,7 @@ async function pollAllAccounts() {
       for (const email of emails) {
         const text = formatEmail(account, email);
         await sendMessage(config.myNumber, text);
+        setLastUid(account.email, email.uid);
 
         // Small delay between messages to avoid flooding
         await new Promise(r => setTimeout(r, 1000));
@@ -63,11 +65,8 @@ async function main() {
   console.log(`Poll every: ${config.pollIntervalMs / 1000}s`);
   console.log(`To number : ${config.myNumber}\n`);
 
-  // Connect to WhatsApp (this will show the QR code if not yet linked)
+  // Wait until WhatsApp is fully connected before polling emails
   await connectWhatsApp();
-
-  // Wait a few seconds for connection to fully open before first poll
-  await new Promise(r => setTimeout(r, 6000));
 
   // Run immediately, then repeat on interval
   await pollAllAccounts();

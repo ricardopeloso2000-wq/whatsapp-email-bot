@@ -6,6 +6,7 @@ import {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  jidNormalizedUser,
 } from '@whiskeysockets/baileys';
 import qrcode from 'qrcode-terminal';
 import pino from 'pino';
@@ -14,59 +15,101 @@ import pino from 'pino';
 const logger = pino({ level: 'silent' });
 
 let sock = null;
+let isReady = false;
+const jidCache = new Map();
 
 /**
- * Initialises the Baileys socket and handles reconnection.
- * Returns a connected socket. Call once at startup.
+ * Initialises the Baileys socket, handles reconnection, and resolves once connected.
  */
 export async function connectWhatsApp() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys');
   const { version } = await fetchLatestBaileysVersion();
 
-  sock = makeWASocket({
-    version,
-    logger,
-    auth: state,
-    printQRInTerminal: false,  // We handle QR ourselves below
-    browser: ['EmailBot', 'Chrome', '1.0.0'],
+  return new Promise((resolve) => {
+    let resolved = false;
+
+    const startSocket = () => {
+      isReady = false;
+      sock = makeWASocket({
+        version,
+        logger,
+        auth: state,
+        printQRInTerminal: false,  // We handle QR ourselves below
+        browser: ['EmailBot', 'Chrome', '1.0.0'],
+      });
+
+      sock.ev.on('creds.update', saveCreds);
+
+      sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+        if (qr) {
+          console.log('\n📱  Scan this QR code with WhatsApp on your phone:\n');
+          qrcode.generate(qr, { small: true });
+          console.log('\n(Go to WhatsApp → Linked Devices → Link a Device)\n');
+        }
+
+        if (connection === 'close') {
+          isReady = false;
+          const statusCode = lastDisconnect?.error?.output?.statusCode;
+          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+          console.log(`⚠️  Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
+          if (shouldReconnect) {
+            setTimeout(startSocket, 5000);  // Retry after 5 s
+          } else {
+            console.error('❌  Logged out from WhatsApp. Delete auth_info_baileys/ and restart.');
+            process.exit(1);
+          }
+        }
+
+        if (connection === 'open') {
+          isReady = true;
+          const myJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : 'unknown';
+          console.log(`✅  WhatsApp connected! (Account: ${myJid})\n`);
+          if (!resolved) {
+            resolved = true;
+            resolve(sock);
+          }
+        }
+      });
+    };
+
+    startSocket();
   });
-
-  sock.ev.on('creds.update', saveCreds);
-
-  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-    if (qr) {
-      console.log('\n📱  Scan this QR code with WhatsApp on your phone:\n');
-      qrcode.generate(qr, { small: true });
-      console.log('\n(Go to WhatsApp → Linked Devices → Link a Device)\n');
-    }
-
-    if (connection === 'close') {
-      const statusCode = lastDisconnect?.error?.output?.statusCode;
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.log(`⚠️  Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
-      if (shouldReconnect) {
-        setTimeout(connectWhatsApp, 5000);  // Retry after 5 s
-      } else {
-        console.error('❌  Logged out from WhatsApp. Delete auth_info_baileys/ and restart.');
-        process.exit(1);
-      }
-    }
-
-    if (connection === 'open') {
-      console.log('✅  WhatsApp connected!\n');
-    }
-  });
-
-  return sock;
 }
 
 /**
- * Sends a text message to the bot owner's number.
+ * Resolves a phone number to its exact WhatsApp JID (handles country-specific formatting like Brazil's 9th digit).
+ */
+async function resolveJid(toNumber) {
+  if (jidCache.has(toNumber)) return jidCache.get(toNumber);
+
+  try {
+    const [result] = await sock.onWhatsApp(toNumber);
+    if (result?.exists && result.jid) {
+      jidCache.set(toNumber, result.jid);
+      return result.jid;
+    }
+  } catch {
+    // Fall back below if onWhatsApp lookup fails
+  }
+
+  // If sending to yourself, fall back to the connected account's own JID
+  const fallback = sock.user?.id
+    ? jidNormalizedUser(sock.user.id)
+    : `${toNumber}@s.whatsapp.net`;
+  jidCache.set(toNumber, fallback);
+  return fallback;
+}
+
+/**
+ * Sends a text message to the target WhatsApp number.
  * @param {string} toNumber - e.g. "5511999998888" (no @s.whatsapp.net needed)
  * @param {string} text
  */
 export async function sendMessage(toNumber, text) {
-  if (!sock) throw new Error('WhatsApp socket not initialised');
-  const jid = `${toNumber}@s.whatsapp.net`;
+  if (!sock || !isReady) {
+    throw new Error('WhatsApp is not connected yet');
+  }
+  const jid = await resolveJid(toNumber);
   await sock.sendMessage(jid, { text });
+  console.log(`   📤  Sent to ${jid}`);
 }

@@ -77,9 +77,31 @@ export async function connectWhatsApp() {
 }
 
 /**
+ * Resolves a WhatsApp group name to its @g.us JID.
+ */
+async function resolveGroupJid(groupName) {
+  const cacheKey = `group:${groupName.toLowerCase()}`;
+  if (jidCache.has(cacheKey)) return jidCache.get(cacheKey);
+
+  const groups = await sock.groupFetchAllParticipating();
+  const groupList = Object.values(groups);
+  const match = groupList.find(
+    g => g.subject?.trim().toLowerCase() === groupName.trim().toLowerCase()
+  );
+
+  if (!match) {
+    const available = groupList.map(g => `"${g.subject}"`).join(', ') || 'none';
+    throw new Error(`WhatsApp group "${groupName}" not found. Available groups: ${available}`);
+  }
+
+  jidCache.set(cacheKey, match.id);
+  return match.id;
+}
+
+/**
  * Resolves a phone number to its exact WhatsApp JID (handles country-specific formatting like Brazil's 9th digit).
  */
-async function resolveJid(toNumber) {
+async function resolveNumberJid(toNumber) {
   if (jidCache.has(toNumber)) return jidCache.get(toNumber);
 
   try {
@@ -101,15 +123,19 @@ async function resolveJid(toNumber) {
 }
 
 /**
- * Sends a text message to the target WhatsApp number.
+ * Sends a text message to a WhatsApp group (if groupName is set) or a phone number.
  * @param {string} toNumber - e.g. "5511999998888" (no @s.whatsapp.net needed)
  * @param {string} text
+ * @param {string} [groupName] - Optional WhatsApp group name
  */
-export async function sendMessage(toNumber, text) {
+export async function sendMessage(toNumber, text, groupName = '') {
   if (!sock || !isReady) {
     throw new Error('WhatsApp is not connected yet');
   }
-  const jid = await resolveJid(toNumber);
+  const jid = groupName
+    ? await resolveGroupJid(groupName)
+    : await resolveNumberJid(toNumber);
+
   await sock.sendMessage(jid, { text });
-  console.log(`   📤  Sent to ${jid}`);
+  console.log(`   📤  Sent to ${groupName ? `group "${groupName}" (${jid})` : jid}`);
 }

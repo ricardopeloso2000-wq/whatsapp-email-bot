@@ -63,6 +63,9 @@ Edit `.env` and fill in your values:
 # Your WhatsApp number (country code + number, no + or spaces)
 WHATSAPP_MY_NUMBER=5511999998888
 
+# Optional: Send to a dedicated WhatsApp Group instead of your personal chat
+# WHATSAPP_GROUP_NAME=My Emails
+
 # Account 1
 ACCOUNT_1_LABEL=Personal Gmail
 ACCOUNT_1_EMAIL=you@gmail.com

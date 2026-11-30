@@ -41,7 +41,7 @@ async function pollAllAccounts() {
 
       for (const email of emails) {
         const text = formatEmail(account, email);
-        await sendMessage(config.myNumber, text);
+        await sendMessage(config.myNumber, text, config.groupName);
         setLastUid(account.email, email.uid);
 
         // Small delay between messages to avoid flooding
@@ -64,7 +64,7 @@ async function main() {
   console.log('═══════════════════════════════════════\n');
   console.log(`Accounts : ${config.accounts.map(a => a.label).join(', ')}`);
   console.log(`Poll every: ${config.pollIntervalMs / 1000}s`);
-  console.log(`To number : ${config.myNumber}\n`);
+  console.log(`Send to   : ${config.groupName ? `Group "${config.groupName}"` : config.myNumber}\n`);
 
   // Wait until WhatsApp is fully connected before polling emails
   await connectWhatsApp();

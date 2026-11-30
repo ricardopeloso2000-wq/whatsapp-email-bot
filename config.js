@@ -29,6 +29,7 @@ function loadAccounts() {
 
 export const config = {
   myNumber: process.env.WHATSAPP_MY_NUMBER,   // e.g. "5511999998888"
+  groupName: process.env.WHATSAPP_GROUP_NAME?.trim() || '',
   accounts: loadAccounts(),
   pollIntervalMs: parseInt(process.env.POLL_INTERVAL_MS || '120000', 10),
   maxEmailsPerPoll: parseInt(process.env.MAX_EMAILS_PER_POLL || '5', 10),

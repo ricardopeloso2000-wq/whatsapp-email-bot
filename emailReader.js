@@ -17,10 +17,22 @@ function htmlToText(html) {
 }
 
 /**
+ * Searches IMAP for matching UIDs without downloading any message bodies.
+ */
+function searchUids(connection, criteria) {
+  return new Promise((resolve, reject) => {
+    connection.imap.search(criteria, (err, uids) => {
+      if (err) reject(err);
+      else resolve(uids || []);
+    });
+  });
+}
+
+/**
  * Fetches new unseen emails from a single account since last run.
  * @param {object} account - { label, email, password, host, port, tls }
  * @param {number} maxEmails - Maximum messages to return
- * @returns {Promise<Array>} Array of { from, subject, snippet, date }
+ * @returns {Promise<Array>} Array of { from, subject, snippet, date, uid }
  */
 export async function fetchNewEmails(account, maxEmails) {
   const imapConfig = {
@@ -53,24 +65,30 @@ export async function fetchNewEmails(account, maxEmails) {
       ? [['UID', `${lastUid + 1}:*`], 'UNSEEN']
       : ['UNSEEN'];
 
+    // Step 1: Fetch only UIDs first so large inboxes don't download every unread email body
+    const allUids = await searchUids(connection, searchCriteria);
+    const targetUids = allUids
+      .filter(uid => uid > lastUid)
+      .sort((a, b) => a - b)
+      .slice(-maxEmails);
+
+    if (targetUids.length === 0) {
+      return [];
+    }
+
+    // Step 2: Download full bodies only for the selected UIDs (at most maxEmails)
     const fetchOptions = {
       bodies: [''],    // Full RFC822 message
       markSeen: false, // Don't mark as read
       struct: true,
     };
 
-    const messages = await connection.search(searchCriteria, fetchOptions);
-
-    // Filter strictly > lastUid (IMAP UID range N:* still returns the max UID if N > max)
-    const toProcess = messages
-      .filter(m => m.attributes.uid > lastUid)
-      .sort((a, b) => a.attributes.uid - b.attributes.uid)
-      .slice(-maxEmails);
+    const messages = await connection.search([['UID', targetUids.join(',')]], fetchOptions);
+    messages.sort((a, b) => a.attributes.uid - b.attributes.uid);
 
     const results = [];
 
-    for (const msg of toProcess) {
-      // Parse full raw email
+    for (const msg of messages) {
       const rawPart = msg.parts.find(p => p.which === '');
       if (!rawPart) continue;
 

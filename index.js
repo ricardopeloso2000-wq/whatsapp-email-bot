@@ -29,6 +29,7 @@ async function pollAllAccounts() {
 
   for (const account of config.accounts) {
     try {
+      console.log(`   🔎  Checking ${account.label}...`);
       const emails = await fetchNewEmails(account, config.maxEmailsPerPoll);
 
       if (emails.length === 0) {

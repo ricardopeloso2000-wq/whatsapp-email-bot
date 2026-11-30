@@ -38,6 +38,12 @@ export async function fetchNewEmails(account, maxEmails) {
   let connection;
   try {
     connection = await imaps.connect(imapConfig);
+    connection.on('error', (err) => {
+      // Gmail may close the TLS socket with EPIPE/ECONNRESET during logout
+      if (err?.code === 'EPIPE' || err?.code === 'ECONNRESET') return;
+      console.error(`   ⚠️  ${account.label}: IMAP socket error — ${err.message}`);
+    });
+
     await connection.openBox('INBOX');
 
     const lastUid = getLastUid(account.email);
@@ -48,15 +54,16 @@ export async function fetchNewEmails(account, maxEmails) {
       : ['UNSEEN'];
 
     const fetchOptions = {
-      bodies: ['HEADER', 'TEXT', ''],  // '' fetches the full RFC822
-      markSeen: false,                  // Don't mark as read
+      bodies: [''],    // Full RFC822 message
+      markSeen: false, // Don't mark as read
       struct: true,
     };
 
     const messages = await connection.search(searchCriteria, fetchOptions);
 
-    // Sort by UID ascending, take only the last N
+    // Filter strictly > lastUid (IMAP UID range N:* still returns the max UID if N > max)
     const toProcess = messages
+      .filter(m => m.attributes.uid > lastUid)
       .sort((a, b) => a.attributes.uid - b.attributes.uid)
       .slice(-maxEmails);
 
@@ -90,6 +97,10 @@ export async function fetchNewEmails(account, maxEmails) {
 
     return results;
   } finally {
-    connection?.end();
+    try {
+      connection?.end();
+    } catch {
+      // Ignore errors when closing an already-ended socket
+    }
   }
 }

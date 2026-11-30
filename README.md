@@ -6,7 +6,7 @@ A Node.js bot that polls multiple Gmail accounts via IMAP and forwards new unrea
 
 - **Multiple email accounts** configured via `.env` (`ACCOUNT_1_*`, `ACCOUNT_2_*`, etc.)
 - **No Meta Business API required** — connects via WhatsApp Web QR code
-- **Duplicate protection** — tracks the last-seen email `UID` per account in a local SQLite database (`state.db`)
+- **Duplicate protection** — tracks the last-seen email `UID` per account locally (`state.json`)
 - **Clean previews** — sends sender, subject, timestamp, and a 300-character plain-text snippet without marking emails as read
 
 ## Project Structure
@@ -17,7 +17,7 @@ A Node.js bot that polls multiple Gmail accounts via IMAP and forwards new unrea
 | `config.js` | Loads and validates settings and `ACCOUNT_N_*` entries from `.env` |
 | `emailReader.js` | Connects via IMAP, fetches `UNSEEN` emails, and extracts text snippets |
 | `whatsapp.js` | Manages the Baileys WhatsApp session, QR code login, and message sending |
-| `db.js` | SQLite helper (`state.db`) storing the last-seen `UID` per account |
+| `db.js` | Local JSON store (`state.json`) tracking the last-seen `UID` per account |
 | `.env.example` | Environment variable template |
 
 ---
@@ -138,11 +138,11 @@ pm2 logs email-bot
 | Gmail authentication error | Confirm 2-Step Verification is enabled and you are using a 16-character App Password. |
 | QR code expired | Stop the bot (`Ctrl+C`) and run `npm start` again to generate a fresh QR code. |
 | `Logged out from WhatsApp` | Delete the `auth_info_baileys/` folder and restart to re-link your phone. |
-| Duplicate or missed emails | Delete `state.db` to reset the last-seen email `UID` tracker. |
+| Duplicate or missed emails | Delete `state.json` to reset the last-seen email `UID` tracker. |
 
 ---
 
 ## Security Notes
 
-- `.gitignore` excludes `.env`, `auth_info_baileys/`, `state.db`, and `node_modules/`. Never commit these files.
+- `.gitignore` excludes `.env`, `auth_info_baileys/`, `state.json`, and `node_modules/`. Never commit these files.
 - **Note on WhatsApp ToS:** Baileys uses the unofficial WhatsApp Web protocol. Keep `MAX_EMAILS_PER_POLL` reasonable and avoid high-volume messaging to reduce the risk of account restrictions.

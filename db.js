@@ -1,31 +1,32 @@
 // ============================================================
-//  db.js  —  Tiny SQLite state store (tracks last-seen UIDs)
+//  db.js  —  Lightweight JSON state store (tracks last-seen UIDs)
 // ============================================================
-import Database from 'better-sqlite3';
+import fs from 'node:fs';
 
-const db = new Database('state.db');
+const STATE_FILE = 'state.json';
 
-// Create the table if it doesn't exist yet
-db.exec(`
-  CREATE TABLE IF NOT EXISTS last_uid (
-    email TEXT PRIMARY KEY,
-    uid   INTEGER NOT NULL DEFAULT 0
-  )
-`);
+function readState() {
+  try {
+    if (!fs.existsSync(STATE_FILE)) return {};
+    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
 
-const getStmt = db.prepare('SELECT uid FROM last_uid WHERE email = ?');
-const upsertStmt = db.prepare(`
-  INSERT INTO last_uid (email, uid) VALUES (?, ?)
-  ON CONFLICT(email) DO UPDATE SET uid = excluded.uid
-`);
+function writeState(state) {
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+}
 
 /** Returns the last-seen UID for an email account (0 if never seen). */
 export function getLastUid(email) {
-  const row = getStmt.get(email);
-  return row ? row.uid : 0;
+  const state = readState();
+  return state[email] || 0;
 }
 
 /** Saves the latest UID for an email account. */
 export function setLastUid(email, uid) {
-  upsertStmt.run(email, uid);
+  const state = readState();
+  state[email] = uid;
+  writeState(state);
 }

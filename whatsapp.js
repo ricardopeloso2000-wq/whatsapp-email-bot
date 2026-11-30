@@ -7,7 +7,6 @@ import {
   DisconnectReason,
   fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
-import { Boom } from '@hapi/boom';
 import qrcode from 'qrcode-terminal';
 import pino from 'pino';
 
@@ -42,7 +41,7 @@ export async function connectWhatsApp() {
     }
 
     if (connection === 'close') {
-      const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
       console.log(`⚠️  Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
       if (shouldReconnect) {
